@@ -1,0 +1,67 @@
+import pytest
+
+from app.baseline import popularity_baseline, topic_baseline
+from app.schemas import Material, Profile, Recommendation
+
+
+def material(material_id, topic="taxes", popularity=0.5):
+    return Material(
+        material_id=material_id,
+        title=f"Материал {material_id}",
+        description="Описание",
+        topic=topic,
+        format="article",
+        is_paid=False,
+        url=f"https://example.com/{material_id}",
+        popularity=popularity,
+    )
+
+
+def ids(recommendations):
+    assert all(isinstance(item, Recommendation) for item in recommendations)
+    return [item.material_id for item in recommendations]
+
+
+def test_popularity_excludes_history_and_limits_results():
+    catalog = [material("seen", popularity=1), material("low", popularity=0.2),
+               material("high", popularity=0.9), material("middle", popularity=0.6)]
+    profile = Profile(user_id="u", history=["seen"])
+    result = popularity_baseline(profile, catalog, k=2)
+    assert ids(result) == ["high", "middle"]
+    assert result[0].score == 0.9
+    assert result[0].url == catalog[2].url
+
+
+def test_topic_matches_whole_words_ignores_case_and_sorts_before_fallback():
+    catalog = [material("fallback", "sales", 1), material("low", "taxes", 0.2),
+               material("high", "Business TAXES", 0.8), material("seen", "taxes", 0.9),
+               material("partial", "tax", 0.7)]
+    profile = Profile(user_id="u", task_text="Help with Taxes!", history=["seen"])
+    assert ids(topic_baseline(profile, catalog, k=4)) == ["high", "low", "fallback", "partial"]
+    assert ids(topic_baseline(profile, catalog, k=1)) == ["high"]
+
+
+@pytest.mark.parametrize("task_text", [None, "", "unknown"])
+def test_topic_without_matches_uses_popularity(task_text):
+    catalog = [material("low", popularity=0.1), material("high", popularity=0.9)]
+    assert ids(topic_baseline(Profile(user_id="u", task_text=task_text), catalog)) == ["high", "low"]
+
+
+@pytest.mark.parametrize("baseline", [topic_baseline, popularity_baseline])
+def test_empty_exhausted_and_nonpositive_limits(baseline):
+    profile = Profile(user_id="u", history=["seen"])
+    assert baseline(profile, []) == []
+    assert baseline(profile, [material("seen")]) == []
+    assert baseline(profile, [material("new")], k=0) == []
+    assert baseline(profile, [material("new")], k=-1) == []
+
+
+@pytest.mark.parametrize("baseline", [topic_baseline, popularity_baseline])
+def test_missing_popularity_ties_and_inputs_are_preserved(baseline):
+    catalog = [material("none", popularity=None), material("zero", popularity=0),
+               material("high", popularity=0.8)]
+    profile = Profile(user_id="u", task_text="taxes")
+    before = [item.model_dump() for item in catalog]
+    assert ids(baseline(profile, catalog)) == ["high", "none", "zero"]
+    assert [item.model_dump() for item in catalog] == before
+    assert profile.history == []
