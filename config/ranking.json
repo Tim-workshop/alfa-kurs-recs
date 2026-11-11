@@ -127,7 +127,7 @@
     "min_free_viewed_in_topic": 2
   },
   "no_match": {
-    "min_raw_relevance": 0.1,
-    "min_topic_relevance": 0.05
+    "min_raw_relevance": 0.25,
+    "min_topic_relevance": 0.25
   }
 }
