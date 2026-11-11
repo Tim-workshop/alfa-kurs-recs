@@ -12,6 +12,7 @@
 - `app/schemas.py` и сигнатуры функций из контракта не менять:
   - `app/ranking.py`: `recommend(profile, catalog, k=5) -> list[Recommendation]`
   - `app/catalog.py`: `load_catalog(path) -> list[Material]`, `load_profiles(path) -> list[Profile]`
+  - `app/baseline.py`: `topic_baseline(profile, catalog, k=5)`, `popularity_baseline(profile, catalog, k=5)` -> `list[Recommendation]`
 
 ## Данные
 - Не читать и не коммитить `data/raw/`; для разработки — только `data/sample/`.
