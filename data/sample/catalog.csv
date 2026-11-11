@@ -19,5 +19,5 @@ m17,Выход на маркетплейсы,Что нужно знать пер
 m18,Расчёт юнит-экономики на маркетплейсе,Калькулятор комиссий логистики и маржи,ecommerce,Calculators,False,https://example.com/m18,20,,intermediate,,0.58
 m19,Как получить кредит для бизнеса,Видео о требованиях банков и подготовке документов,funding,,False,https://example.com/m19,18,,beginner,,0.52
 m20,Привлечение инвестиций,Курс о питче оценке и переговорах с инвесторами,funding,Courses,True,https://example.com/m20,360,,advanced,,0.27
-m21,Как открыть расчётный счёт,,,Articles,False,https://example.com/m21,10,,beginner,,0.60
-m22,Чек-лист проверки контрагента,,,Documents,True,https://example.com/m22,20,,intermediate,,0.45
+m21,Как открыть расчётный счёт,,,Articles,True,https://example.com/m21,10,,beginner,,0.60
+m22,Чек-лист проверки контрагента,,,Documents,False,https://example.com/m22,20,,intermediate,,0.45

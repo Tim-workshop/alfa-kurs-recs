@@ -410,3 +410,167 @@ def test_query_topic_none_for_empty_task():
 def test_query_topic_none_when_nothing_is_similar():
     catalog = [make_material(material_id="a", title="ааа", description="ббб", topic="t")]
     assert query_topic(Profile(user_id="u", task_text="zzz qqq"), catalog) is None
+
+
+# ---------------------------------------------------------------------------
+# Глубина из текста задачи, платные материалы, нет совпадения
+# ---------------------------------------------------------------------------
+
+from app.ranking import depth_from_text
+from app.explain import NO_MATCH_TEXT
+
+
+def test_depth_from_text_template_gives_tool():
+    assert depth_from_text("Нужен шаблон договора", CONFIG) == "tool"
+    assert depth_from_text("Что такое УСН, кратко", CONFIG) == "quick"
+    assert depth_from_text("Хочу системно изучить финансы с нуля", CONFIG) == "systematic"
+    assert depth_from_text("Открыть кофейню", CONFIG) is None
+    assert depth_from_text(None, CONFIG) is None
+
+
+def test_depth_from_text_tie_goes_to_quick():
+    # по одному совпадению у quick ("кратко") и tool ("шаблон")
+    assert depth_from_text("Кратко про шаблон", CONFIG) == "quick"
+
+
+def _depth_explanation_material():
+    # Одинаковые тексты и популярность: различается только формат (глубина).
+    return [
+        make_material(material_id="quick", title="Нужен шаблон", format="Articles",
+                      popularity=0.5, topic="a"),
+        make_material(material_id="tool", title="Нужен шаблон", format="Documents",
+                      popularity=0.5, topic="b"),
+    ]
+
+
+def test_text_depth_is_used_without_explicit_depth():
+    # Задача со словом "шаблон": глубина tool, материал формата Documents выше.
+    profile = Profile(user_id="u", task_text="Нужен шаблон")
+    result = recommend(profile, _depth_explanation_material(), k=2)
+    assert result[0].material_id == "tool"
+
+
+def test_explicit_depth_wins_over_text():
+    profile = Profile(user_id="u", task_text="Нужен шаблон", depth_by_topic={"default": "quick"})
+    result = recommend(profile, _depth_explanation_material(), k=2)
+    assert result[0].material_id == "quick"
+
+
+def _paid_catalog():
+    return [
+        make_material(material_id="free1", topic="taxes", popularity=0.5),
+        make_material(material_id="free2", topic="taxes", popularity=0.5),
+        make_material(material_id="free3", topic="taxes", popularity=0.4),
+        make_material(material_id="other", topic="hr", popularity=0.5),
+        make_material(material_id="paid", topic="taxes", is_paid=True, popularity=1.0),
+        make_material(material_id="paid_none", topic=None, is_paid=True, popularity=1.0),
+    ]
+
+
+def _ids(profile, catalog, k=10):
+    return [item.material_id for item in recommend(profile, catalog, k=k)]
+
+
+def test_paid_is_hidden_without_history():
+    ids = _ids(Profile(user_id="u", stage="launch"), _paid_catalog())
+    assert "paid" not in ids
+    assert "paid_none" not in ids
+
+
+def test_paid_is_hidden_after_one_free_or_other_topic():
+    one = Profile(user_id="u", stage="launch", history=["free1", "other"])
+    assert "paid" not in _ids(one, _paid_catalog())
+
+
+def test_paid_is_shown_after_two_free_in_topic():
+    profile = Profile(user_id="u", stage="launch", history=["free1", "free2"])
+    ids = _ids(profile, _paid_catalog())
+    assert "paid" in ids
+    # без темы — только при systematic
+    assert "paid_none" not in ids
+
+
+def test_paid_is_shown_for_systematic_depth():
+    explicit = Profile(user_id="u", depth_by_topic={"taxes": "systematic"})
+    ids = _ids(explicit, _paid_catalog())
+    assert "paid" in ids
+    # глубина задана только для taxes, для материала без темы её нет
+    assert "paid_none" not in ids
+
+    from_text = Profile(user_id="u", task_text="Хочу системно изучить налоги с нуля")
+    assert "paid" in _ids(from_text, _paid_catalog())
+
+
+def test_paid_without_topic_only_for_systematic():
+    for depth in ["quick", "tool"]:
+        profile = Profile(user_id="u", depth_by_topic={"default": depth},
+                          history=["free1", "free2"])
+        assert "paid_none" not in _ids(profile, _paid_catalog()), depth
+
+    systematic = Profile(user_id="u", depth_by_topic={"default": "systematic"})
+    assert "paid_none" in _ids(systematic, _paid_catalog())
+
+
+def test_paid_explanation_has_no_sales_words():
+    profile = Profile(user_id="u", depth_by_topic={"default": "systematic"})
+    for item in recommend(profile, SAMPLE_CATALOG, k=10):
+        if item.is_paid:
+            text = item.explanation.lower()
+            assert "куп" not in text and "скидк" not in text
+
+
+def test_paid_rule_on_sample():
+    # без истории и без systematic платных в выдаче нет
+    profile = Profile(user_id="u", task_text="Налоги для ИП, нужен калькулятор")
+    assert all(not item.is_paid for item in recommend(profile, SAMPLE_CATALOG, k=5))
+
+
+def test_no_match_starts_with_close_topic():
+    profile = Profile(user_id="u", task_text="Рыбалка", stage="launch")
+    result = recommend(profile, SAMPLE_CATALOG, k=5)
+
+    assert len(result) == 5
+    assert result[0].explanation.startswith("Точного совпадения нет")
+    assert result[0].explanation.startswith(NO_MATCH_TEXT)
+    for item in result[1:]:
+        assert not item.explanation.startswith("Точного совпадения нет")
+
+
+def test_no_match_gives_popular_materials_of_query_topic(tmp_path, monkeypatch):
+    import json
+
+    from app.ranking import DEFAULT_CONFIG_PATH, _raw_similarities
+
+    catalog = [
+        make_material(material_id="a_low", title="Найм сотрудников", topic="a", popularity=0.2),
+        make_material(material_id="a_high", title="Найм персонала", topic="a", popularity=0.6),
+        make_material(material_id="a_seen", title="Найм", topic="a", popularity=1.0),
+        make_material(material_id="b", title="Погода", topic="b", popularity=0.9),
+    ]
+    profile = Profile(user_id="u", task_text="Наём", history=["a_seen"])
+    raw = _raw_similarities(profile, catalog, catalog)
+    assert 0.1 < max(raw.values()) < 0.5
+    assert query_topic(profile, catalog) == "a"
+
+    # С порогом 0.1 из config сходства хватает — обычная выдача.
+    assert not recommend(profile, catalog, k=3)[0].explanation.startswith(NO_MATCH_TEXT)
+
+    # Порог берётся из config: поднимаем его, и правило срабатывает.
+    config = json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+    config["no_match"]["min_raw_relevance"] = 0.5
+    path = tmp_path / "ranking.json"
+    path.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("RANKING_CONFIG", str(path))
+
+    result = recommend(profile, catalog, k=3)
+    # Сначала популярные непросмотренные материалы темы "a", потом добор.
+    assert [item.material_id for item in result] == ["a_high", "a_low", "b"]
+    assert result[0].explanation == f"{NO_MATCH_TEXT} «a»"
+
+
+def test_no_match_without_topic_gives_popular():
+    profile = Profile(user_id="u", task_text="zzz qqq")
+    result = recommend(profile, SAMPLE_CATALOG, k=5)
+    assert len(result) == 5
+    assert result[0].explanation.startswith(NO_MATCH_TEXT)
+    assert all(not item.is_paid for item in result)
