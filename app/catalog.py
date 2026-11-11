@@ -11,19 +11,42 @@ STAGE_ORDER = ["idea", "launch", "growth", "scale"]
 
 
 def _row_to_dict(row: pd.Series) -> dict:
-    """Превратить строку DataFrame в словарь, заменив пустые ячейки на None."""
+    """Превратить строку DataFrame в словарь, заменив пустые ячейки на None.
+
+    Пустой считаем ячейку с NaN и строку из одних пробелов.
+    """
     result = {}
     for column, value in row.items():
         if pd.isna(value):
+            result[column] = None
+        elif isinstance(value, str) and not value.strip():
             result[column] = None
         else:
             result[column] = value
     return result
 
 
+TRUE_VALUES = {"true", "1"}
+FALSE_VALUES = {"false", "0"}
+
+
+def _parse_is_paid(value) -> bool:
+    """is_paid из CSV: true/false или 1/0 (регистр не важен)."""
+    text = str(value).strip().lower()
+    if text in TRUE_VALUES:
+        return True
+    if text in FALSE_VALUES:
+        return False
+    raise ValueError(f"is_paid должно быть true/false или 1/0, получено: {value!r}")
+
+
 def load_catalog(path) -> list[Material]:
-    """Прочитать каталог материалов из CSV."""
-    df = pd.read_csv(path, dtype={"material_id": str})
+    """Прочитать каталог материалов из CSV.
+
+    Пустые ячейки (NaN, пустая строка) становятся None.
+    """
+    # is_paid читаем строкой, чтобы одинаково разбирать True/False и 1/0.
+    df = pd.read_csv(path, dtype={"material_id": str, "is_paid": str})
 
     materials = []
     for _, row in df.iterrows():
@@ -31,6 +54,7 @@ def load_catalog(path) -> list[Material]:
         # format в схеме обязательная строка; пустую ячейку храним как "".
         if data.get("format") is None:
             data["format"] = ""
+        data["is_paid"] = _parse_is_paid(data.get("is_paid"))
         materials.append(Material(**data))
     return materials
 
@@ -71,7 +95,7 @@ def _count_keywords(text: str, keywords: list[str]) -> int:
 
 def _guess_stage(material: Material, config: dict):
     """Стадия с наибольшим числом ключевых слов в названии и описании."""
-    text = f"{material.title} {material.description}".lower()
+    text = f"{material.title} {material.description or ''}".lower()
     stage_keywords = config["stage_keywords"]
 
     best_stage = None
