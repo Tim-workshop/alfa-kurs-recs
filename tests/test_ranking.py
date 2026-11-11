@@ -572,5 +572,106 @@ def test_no_match_without_topic_gives_popular():
     profile = Profile(user_id="u", task_text="zzz qqq")
     result = recommend(profile, SAMPLE_CATALOG, k=5)
     assert len(result) == 5
-    assert result[0].explanation.startswith(NO_MATCH_TEXT)
+    assert result[0].explanation == NO_MATCH_POPULAR_TEXT
     assert all(not item.is_paid for item in result)
+
+
+# ---------------------------------------------------------------------------
+# «Нет совпадения»: режимы «близкая тема» и «популярное»
+# ---------------------------------------------------------------------------
+
+from app.explain import NO_MATCH_POPULAR_TEXT
+from app.ranking import MODE_CLOSE_TOPIC, MODE_NORMAL, MODE_POPULAR, match_mode
+
+
+def _set_no_match_config(tmp_path, monkeypatch, min_raw, min_topic):
+    import json
+
+    from app.ranking import DEFAULT_CONFIG_PATH
+
+    config = json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+    config["no_match"] = {"min_raw_relevance": min_raw, "min_topic_relevance": min_topic}
+    path = tmp_path / "ranking.json"
+    path.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("RANKING_CONFIG", str(path))
+
+
+def _no_match_catalog():
+    return [
+        make_material(material_id="a_low", title="Найм сотрудников", topic="a", popularity=0.2),
+        make_material(material_id="a_high", title="Найм персонала", topic="a", popularity=0.6),
+        make_material(material_id="seen", title="Погода летом", topic="b", popularity=1.0),
+        make_material(material_id="b", title="Погода", topic="b", popularity=0.9),
+    ]
+
+
+def test_no_match_config_has_both_thresholds():
+    from app.ranking import get_config
+
+    assert get_config()["no_match"] == {"min_raw_relevance": 0.1, "min_topic_relevance": 0.05}
+
+
+def test_no_match_close_topic_mode(tmp_path, monkeypatch):
+    catalog = _no_match_catalog()
+    profile = Profile(user_id="u", task_text="Наём", history=["seen"])
+    max_similarity, _ = match_mode(profile, catalog)
+    assert 0.1 < max_similarity < 0.5
+
+    # Сходство между порогами — популярное по близкой теме "a".
+    _set_no_match_config(tmp_path, monkeypatch, min_raw=0.5, min_topic=0.05)
+    assert match_mode(profile, catalog)[1] == MODE_CLOSE_TOPIC
+    result = recommend(profile, catalog, k=3)
+    assert [item.material_id for item in result] == ["a_high", "a_low", "b"]
+    assert result[0].explanation == f"{NO_MATCH_TEXT} «a»"
+
+
+def test_no_match_popular_mode(tmp_path, monkeypatch):
+    catalog = _no_match_catalog()
+    profile = Profile(user_id="u", task_text="Наём", history=["seen"])
+
+    # Сходство ниже обоих порогов — популярное по всему каталогу, тема не важна.
+    _set_no_match_config(tmp_path, monkeypatch, min_raw=0.9, min_topic=0.5)
+    assert match_mode(profile, catalog)[1] == MODE_POPULAR
+    result = recommend(profile, catalog, k=3)
+    # Самый популярный "seen" уже просмотрен — его нет.
+    assert [item.material_id for item in result] == ["b", "a_high", "a_low"]
+    assert result[0].explanation == NO_MATCH_POPULAR_TEXT
+    assert "«" not in result[0].explanation
+    for item in result[1:]:
+        assert not item.explanation.startswith("Точного совпадения нет")
+
+
+def test_no_match_popular_mode_on_sample():
+    # "zzz qqq" ни на что не похоже: сходство 0 < min_topic_relevance.
+    profile = Profile(user_id="u", task_text="zzz qqq")
+    max_similarity, mode = match_mode(profile, SAMPLE_CATALOG)
+    assert max_similarity == 0.0
+    assert mode == MODE_POPULAR
+
+
+def test_match_mode_normal_and_without_task():
+    profile = Profile(user_id="u", task_text="Налоги для ИП, нужен калькулятор")
+    assert match_mode(profile, SAMPLE_CATALOG)[1] == MODE_NORMAL
+    assert match_mode(Profile(user_id="u"), SAMPLE_CATALOG) == (None, MODE_NORMAL)
+
+
+def test_check_query_prints_only_query_similarity_and_mode(capsys):
+    from app.check_query import main
+
+    path = Path(__file__).resolve().parent.parent / "data" / "sample" / "catalog.csv"
+    assert main([str(path), "zzz qqq", "Рыбалка"]) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert lines[0] == f"zzz qqq\t0.000\t{MODE_POPULAR}"
+    assert lines[1].startswith("Рыбалка\t")
+    assert lines[1].endswith(f"\t{MODE_CLOSE_TOPIC}")
+    # Никаких названий материалов.
+    output = "\n".join(lines)
+    for material in SAMPLE_CATALOG:
+        assert material.title not in output
+
+
+def test_check_query_without_queries_prints_usage(capsys):
+    from app.check_query import main
+
+    assert main(["catalog.csv"]) == 1
+    assert "Использование" in capsys.readouterr().out
