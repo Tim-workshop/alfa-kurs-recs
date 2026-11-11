@@ -280,3 +280,27 @@ def test_pricing_principles_is_not_launch():
     result = recommend(Profile(user_id="u", stage="launch"), [material], k=1)
     assert result[0].explanation != "Подходит для стадии: Запуск"
     assert "Запуск" not in result[0].explanation
+
+
+def test_most_similar_candidate_gets_task_relevance_one():
+    from app.ranking import task_relevance
+
+    catalog = tag_catalog(SAMPLE_CATALOG, CONFIG)
+    profile = Profile(user_id="u", task_text="Калькулятор налога на УСН", history=["m01"])
+    candidates = [m for m in catalog if m.material_id not in profile.history]
+
+    relevance = task_relevance(profile, catalog, candidates)
+
+    assert set(relevance) == {m.material_id for m in candidates}
+    best_id = max(relevance, key=relevance.get)
+    assert best_id == "m02"
+    assert relevance["m02"] == 1.0
+    assert all(0.0 <= value <= 1.0 for value in relevance.values())
+
+
+def test_task_relevance_is_off_when_nothing_is_similar():
+    from app.ranking import task_relevance
+
+    catalog = [make_material(material_id="a", title="ааа", description="ббб")]
+    profile = Profile(user_id="u", task_text="zzz qqq")
+    assert task_relevance(profile, catalog, catalog) is None

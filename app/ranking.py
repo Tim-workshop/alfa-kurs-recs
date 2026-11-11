@@ -59,14 +59,33 @@ def _get_text_index(catalog: list[Material]):
     return _VECTORIZER_CACHE[key]
 
 
-def _task_relevance(profile: Profile, catalog: list[Material]) -> dict[str, float]:
-    """Косинусное сходство task_text с каждым материалом: {material_id: 0..1}."""
+def task_relevance(
+    profile: Profile, catalog: list[Material], candidates: list[Material]
+) -> Optional[dict[str, float]]:
+    """task_relevance кандидатов: {material_id: 0..1} или None, если выключена.
+
+    Косинусное сходство task_text с материалом делим на максимальное сходство
+    среди кандидатов: самый похожий кандидат получает 1. Если задачи нет
+    или максимум равен 0, компонента выключается для всех.
+    """
+    if not profile.task_text or not candidates:
+        return None
+
     vectorizer, matrix, row_by_id = _get_text_index(catalog)
     task_vector = vectorizer.transform([profile.task_text])
     similarities = cosine_similarity(task_vector, matrix)[0]
+
+    raw = {}
+    for material in candidates:
+        raw[material.material_id] = max(float(similarities[row_by_id[material.material_id]]), 0.0)
+
+    max_similarity = max(raw.values())
+    if max_similarity <= 0:
+        return None
+
     result = {}
-    for material_id, row in row_by_id.items():
-        result[material_id] = min(max(float(similarities[row]), 0.0), 1.0)
+    for material_id, similarity in raw.items():
+        result[material_id] = similarity / max_similarity
     return result
 
 
@@ -182,18 +201,16 @@ def recommend(profile: Profile, catalog: list[Material], k: int = 5) -> list[Rec
     catalog = tag_catalog(catalog, config)
     cold_start = is_cold_start(profile)
 
-    relevance = None
-    if profile.task_text and catalog:
-        relevance = _task_relevance(profile, catalog)
+    seen = set(profile.history)
+    candidates = [m for m in catalog if m.material_id not in seen]
+
+    relevance = task_relevance(profile, catalog, candidates)
 
     popularities = [m.popularity for m in catalog if m.popularity is not None]
     max_popularity = max(popularities) if popularities else 0.0
 
-    seen = set(profile.history)
     scored = []
-    for material in catalog:
-        if material.material_id in seen:
-            continue
+    for material in candidates:
         values = _component_values(material, profile, relevance, max_popularity, cold_start)
         score, contributions = _score(values, weights)
         scored.append((material, score, contributions))
