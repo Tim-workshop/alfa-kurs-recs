@@ -23,6 +23,7 @@ NEXT_DEPTH = {"quick": "tool", "tool": "systematic"}
 COLD_START_TEXT = "Хорошее начало: короткий бесплатный материал"
 FALLBACK_TEXT = "Материал по вашей теме"
 NO_TOPIC_NEXT_STEP = "Дальше: другие материалы по вашей задаче"
+NO_MATCH_TEXT = "Точного совпадения нет, вот близкое по теме"
 
 
 def is_cold_start(profile: Profile) -> bool:
@@ -71,6 +72,13 @@ def explain(components: dict, material: Material, profile: Profile) -> str:
     if not texts:
         return FALLBACK_TEXT
     return " · ".join(texts)
+
+
+def no_match_explanation(topic: Optional[str]) -> str:
+    """Объяснение первого материала, когда на задачу нет похожих материалов."""
+    if topic:
+        return f"{NO_MATCH_TEXT} «{topic}»"
+    return NO_MATCH_TEXT
 
 
 def next_step(material: Material, catalog: list[Material], profile: Profile) -> str:
