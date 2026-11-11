@@ -1,8 +1,13 @@
 """Чтение каталога материалов и профилей из CSV."""
 
+import re
+
 import pandas as pd
 
 from app.schemas import Material, Profile
+
+# Порядок стадий: при равном числе совпадений побеждает более ранняя.
+STAGE_ORDER = ["idea", "launch", "growth", "scale"]
 
 
 def _row_to_dict(row: pd.Series) -> dict:
@@ -23,8 +28,78 @@ def load_catalog(path) -> list[Material]:
     materials = []
     for _, row in df.iterrows():
         data = _row_to_dict(row)
+        # format в схеме обязательная строка; пустую ячейку храним как "".
+        if data.get("format") is None:
+            data["format"] = ""
         materials.append(Material(**data))
     return materials
+
+
+def _depth_by_duration(duration_min, config: dict):
+    """Глубина по длительности: до quick_max_min — quick, до tool_max_min — tool."""
+    if duration_min is None:
+        return None
+    limits = config["duration_to_level"]
+    if duration_min <= limits["quick_max_min"]:
+        return "quick"
+    if duration_min <= limits["tool_max_min"]:
+        return "tool"
+    return "systematic"
+
+
+def _guess_depth(material: Material, config: dict):
+    """Глубина по формату, а если формат неизвестен — по длительности."""
+    format_to_level = config["format_to_level"]
+    if material.format in format_to_level:
+        return format_to_level[material.format]
+    return _depth_by_duration(material.duration_min, config)
+
+
+def _count_keywords(text: str, keywords: list[str]) -> int:
+    """Сколько ключевых слов встречается в тексте.
+
+    Ключевое слово — это начало слова (основа), поэтому ищем его только
+    с начала слова: "ип" найдётся в "ИП", но не в "типовой".
+    """
+    count = 0
+    for keyword in keywords:
+        pattern = r"(?<!\w)" + re.escape(keyword.lower())
+        if re.search(pattern, text):
+            count += 1
+    return count
+
+
+def _guess_stage(material: Material, config: dict):
+    """Стадия с наибольшим числом ключевых слов в названии и описании."""
+    text = f"{material.title} {material.description}".lower()
+    stage_keywords = config["stage_keywords"]
+
+    best_stage = None
+    best_count = 0
+    for stage in STAGE_ORDER:
+        count = _count_keywords(text, stage_keywords.get(stage, []))
+        # Строго больше: при равенстве остаётся стадия, которая раньше по порядку.
+        if count > best_count:
+            best_stage = stage
+            best_count = count
+    return best_stage
+
+
+def tag_catalog(catalog: list[Material], config: dict) -> list[Material]:
+    """Заполнить пустые depth и stage по правилам из config.
+
+    Уже заполненные поля не трогаем. Исходный список не меняется —
+    возвращаем новый список с копиями материалов.
+    """
+    tagged = []
+    for material in catalog:
+        updates = {}
+        if material.depth is None:
+            updates["depth"] = _guess_depth(material, config)
+        if material.stage is None:
+            updates["stage"] = _guess_stage(material, config)
+        tagged.append(material.model_copy(update=updates))
+    return tagged
 
 
 def _split_history(value) -> list[str]:
