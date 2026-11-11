@@ -66,5 +66,14 @@
       "сеть магазин",
       "международн"
     ]
+  },
+  "weights": {
+    "task_relevance": 0.35,
+    "stage_match": 0.15,
+    "depth_match": 0.15,
+    "popularity": 0.1
+  },
+  "penalties": {
+    "same_topic_repeat": 0.1
   }
 }
