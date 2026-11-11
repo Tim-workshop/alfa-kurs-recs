@@ -9,7 +9,9 @@ task_relevance, stage_match, depth_match, popularity. Компонента, дл
 - глубина из текста задачи, если пользователь не выбрал её явно;
 - платный материал попадает в кандидаты, только если пользователь уже
   посмотрел бесплатные материалы этой темы или хочет системного обучения;
-- если на задачу нет похожих материалов, показываем популярное по теме.
+- если на задачу нет похожих материалов (сходство ниже min_raw_relevance),
+  показываем популярное по близкой теме; если сходство ниже даже
+  min_topic_relevance — популярное по всему каталогу.
 """
 
 import json
@@ -22,7 +24,13 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from app.catalog import _count_keywords, tag_catalog
-from app.explain import explain, is_cold_start, next_step, no_match_explanation
+from app.explain import (
+    explain,
+    is_cold_start,
+    next_step,
+    no_match_explanation,
+    no_match_popular_explanation,
+)
 from app.schemas import Material, Profile, Recommendation
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "ranking.json"
@@ -30,6 +38,11 @@ DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "ranki
 DEPTH_ORDER = ["quick", "tool", "systematic"]
 
 COMPONENTS = ["task_relevance", "stage_match", "depth_match", "popularity"]
+
+# Режимы выдачи в зависимости от максимального сырого сходства с задачей.
+MODE_NORMAL = "обычный"
+MODE_CLOSE_TOPIC = "близкая тема"
+MODE_POPULAR = "популярное"
 
 # Обученные векторизаторы: ключ — набор material_id каталога.
 _VECTORIZER_CACHE: dict = {}
@@ -300,14 +313,21 @@ def _popularity_value(material: Material) -> float:
 
 
 def _no_match_recommendations(
-    profile: Profile, catalog: list[Material], candidates: list[Material], k: int
+    profile: Profile,
+    catalog: list[Material],
+    candidates: list[Material],
+    k: int,
+    use_topic: bool,
 ) -> list[Recommendation]:
     """Выдача, когда на задачу нет похожих материалов.
 
-    Сначала самые популярные кандидаты темы query_topic, затем — если их
-    не хватает или темы нет — самые популярные остальные кандидаты.
+    use_topic=True (режим «близкая тема»): сначала самые популярные кандидаты
+    темы query_topic, затем — если их не хватает или темы нет — самые
+    популярные остальные кандидаты.
+    use_topic=False (режим «популярное»): самые популярные кандидаты всего
+    каталога (просмотренных среди кандидатов нет).
     """
-    topic = query_topic(profile, catalog)
+    topic = query_topic(profile, catalog) if use_topic else None
     # sorted устойчив: при равной популярности остаётся порядок каталога.
     by_popularity = sorted(candidates, key=_popularity_value, reverse=True)
     in_topic = [m for m in by_popularity if topic and m.topic == topic]
@@ -319,8 +339,10 @@ def _no_match_recommendations(
     recommendations = []
     for index, material in enumerate(chosen):
         score = _popularity_value(material) / max_popularity if max_popularity > 0 else 0.0
-        if index == 0:
+        if index == 0 and use_topic:
             explanation = no_match_explanation(topic)
+        elif index == 0:
+            explanation = no_match_popular_explanation()
         else:
             explanation = explain({"popularity": score}, material, profile)
         recommendations.append(
@@ -338,6 +360,67 @@ def _no_match_recommendations(
     return recommendations
 
 
+def _select_candidates(
+    profile: Profile,
+    catalog: list[Material],
+    cold_start: bool,
+    text_depth: Optional[str],
+    min_free_viewed: int,
+) -> list[Material]:
+    """Непросмотренные материалы; платные — только если их можно показать.
+
+    На холодном старте платные не отсекаем: они остаются запасом.
+    """
+    catalog_by_id = {m.material_id: m for m in catalog}
+    seen = set(profile.history)
+    unseen = [m for m in catalog if m.material_id not in seen]
+    if cold_start:
+        return unseen
+
+    candidates = []
+    for material in unseen:
+        if material.is_paid:
+            depth = _profile_depth(profile, material, cold_start, text_depth)
+            if not _paid_allowed(material, profile, catalog_by_id, depth, min_free_viewed):
+                continue
+        candidates.append(material)
+    return candidates
+
+
+def _mode_for_similarity(max_similarity: Optional[float], config: dict) -> str:
+    """Режим выдачи по максимальному сырому сходству (None — задачи нет)."""
+    no_match = config.get("no_match", {})
+    min_raw_relevance = no_match.get("min_raw_relevance", 0.0)
+    min_topic_relevance = no_match.get("min_topic_relevance", 0.0)
+    if max_similarity is None or max_similarity >= min_raw_relevance:
+        return MODE_NORMAL
+    if max_similarity >= min_topic_relevance:
+        return MODE_CLOSE_TOPIC
+    return MODE_POPULAR
+
+
+def _max_similarity(
+    profile: Profile, catalog: list[Material], candidates: list[Material]
+) -> Optional[float]:
+    """Максимальное сырое сходство задачи с кандидатами; None — сравнивать не с чем."""
+    if not profile.task_text or not candidates:
+        return None
+    return max(_raw_similarities(profile, catalog, candidates).values())
+
+
+def match_mode(profile: Profile, catalog: list[Material]) -> tuple[Optional[float], str]:
+    """Максимальное сырое сходство и режим выдачи — так же, как считает recommend."""
+    config = get_config()
+    min_free_viewed = config.get("paid_offer", {}).get("min_free_viewed_in_topic", 0)
+    catalog = tag_catalog(catalog, config)
+    text_depth = depth_from_text(profile.task_text, config)
+    candidates = _select_candidates(
+        profile, catalog, is_cold_start(profile), text_depth, min_free_viewed
+    )
+    max_similarity = _max_similarity(profile, catalog, candidates)
+    return max_similarity, _mode_for_similarity(max_similarity, config)
+
+
 def recommend(profile: Profile, catalog: list[Material], k: int = 5) -> list[Recommendation]:
     """Вернуть до k рекомендаций для профиля (ровно k, если в каталоге хватает)."""
     if k <= 0:
@@ -347,32 +430,17 @@ def recommend(profile: Profile, catalog: list[Material], k: int = 5) -> list[Rec
     weights = config["weights"]
     penalty = config["penalties"]["same_topic_repeat"]
     min_free_viewed = config.get("paid_offer", {}).get("min_free_viewed_in_topic", 0)
-    min_raw_relevance = config.get("no_match", {}).get("min_raw_relevance", 0.0)
 
     catalog = tag_catalog(catalog, config)
-    catalog_by_id = {m.material_id: m for m in catalog}
     cold_start = is_cold_start(profile)
     text_depth = depth_from_text(profile.task_text, config)
+    candidates = _select_candidates(profile, catalog, cold_start, text_depth, min_free_viewed)
 
-    seen = set(profile.history)
-    unseen = [m for m in catalog if m.material_id not in seen]
-
-    if cold_start:
-        # На холодном старте платные остаются только запасом (см. ниже).
-        candidates = unseen
-    else:
-        candidates = []
-        for material in unseen:
-            if material.is_paid:
-                depth = _profile_depth(profile, material, cold_start, text_depth)
-                if not _paid_allowed(material, profile, catalog_by_id, depth, min_free_viewed):
-                    continue
-            candidates.append(material)
-
-    if profile.task_text and candidates:
-        raw = _raw_similarities(profile, catalog, candidates)
-        if max(raw.values()) < min_raw_relevance:
-            return _no_match_recommendations(profile, catalog, candidates, k)
+    mode = _mode_for_similarity(_max_similarity(profile, catalog, candidates), config)
+    if mode == MODE_CLOSE_TOPIC:
+        return _no_match_recommendations(profile, catalog, candidates, k, use_topic=True)
+    if mode == MODE_POPULAR:
+        return _no_match_recommendations(profile, catalog, candidates, k, use_topic=False)
 
     relevance = task_relevance(profile, catalog, candidates)
 

@@ -24,6 +24,7 @@ COLD_START_TEXT = "Хорошее начало: короткий бесплат�
 FALLBACK_TEXT = "Материал по вашей теме"
 NO_TOPIC_NEXT_STEP = "Дальше: другие материалы по вашей задаче"
 NO_MATCH_TEXT = "Точного совпадения нет, вот близкое по теме"
+NO_MATCH_POPULAR_TEXT = "Точного совпадения нет. Вот что чаще всего полезно предпринимателям"
 
 
 def is_cold_start(profile: Profile) -> bool:
@@ -79,6 +80,11 @@ def no_match_explanation(topic: Optional[str]) -> str:
     if topic:
         return f"{NO_MATCH_TEXT} «{topic}»"
     return NO_MATCH_TEXT
+
+
+def no_match_popular_explanation() -> str:
+    """Объяснение первого материала, когда задача не похожа даже на тему каталога."""
+    return NO_MATCH_POPULAR_TEXT
 
 
 def next_step(material: Material, catalog: list[Material], profile: Profile) -> str:
