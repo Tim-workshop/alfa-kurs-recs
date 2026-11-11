@@ -1,0 +1,22 @@
+# Правила для агентов
+
+## Стек
+- Python 3.11, pandas, scikit-learn, pydantic v2, Streamlit, pytest.
+- Версии зафиксированы в `requirements.txt`.
+
+## Архитектура
+- Один сервис Streamlit, порт 8501. Состояние — в `st.session_state`.
+- Без FastAPI, без баз данных, без GPU и API-ключей.
+
+## Контракт
+- `app/schemas.py` и сигнатуры функций из контракта не менять:
+  - `app/ranking.py`: `recommend(profile, catalog, k=5) -> list[Recommendation]`
+  - `app/catalog.py`: `load_catalog(path) -> list[Material]`, `load_profiles(path) -> list[Profile]`
+
+## Данные
+- Не читать и не коммитить `data/raw/`; для разработки — только `data/sample/`.
+
+## Работа
+- Трогать только файлы своей задачи.
+- После изменений прогонять `pytest`; новый код — с тестами.
+- Писать просто: понятный код важнее короткого.
