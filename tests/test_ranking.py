@@ -304,3 +304,109 @@ def test_task_relevance_is_off_when_nothing_is_similar():
     catalog = [make_material(material_id="a", title="ааа", description="ббб")]
     profile = Profile(user_id="u", task_text="zzz qqq")
     assert task_relevance(profile, catalog, catalog) is None
+
+
+# ---------------------------------------------------------------------------
+# Материалы без темы, описания и ссылки
+# ---------------------------------------------------------------------------
+
+from app.ranking import query_topic
+
+CSV_HEADER = (
+    "material_id,title,description,topic,format,is_paid,url,"
+    "duration_min,stage,level,depth,popularity\n"
+)
+
+
+def test_load_catalog_reads_empty_topic_description_url(tmp_path):
+    path = tmp_path / "catalog.csv"
+    path.write_text(
+        CSV_HEADER
+        + "x1,Без темы,,,Articles,1,,10,,,,0.5\n"
+        + "x2,С темой,Описание,taxes,Articles,0,https://example.com,,,,,\n"
+        + "x3,Пробелы,  ,  ,Articles,true,  ,,,,,\n",
+        encoding="utf-8",
+    )
+    catalog = load_catalog(path)
+    by_id = {m.material_id: m for m in catalog}
+
+    assert by_id["x1"].topic is None
+    assert by_id["x1"].description is None
+    assert by_id["x1"].url is None
+    assert by_id["x1"].is_paid is True
+    assert by_id["x2"].is_paid is False
+    assert by_id["x2"].topic == "taxes"
+    assert by_id["x3"].topic is None
+    assert by_id["x3"].description is None
+    assert by_id["x3"].url is None
+    assert by_id["x3"].is_paid is True
+
+
+def test_sample_has_materials_without_topic():
+    without_topic = [m for m in SAMPLE_CATALOG if m.topic is None]
+    assert len(without_topic) >= 2
+    assert all(m.description is None for m in without_topic)
+
+
+def test_recommend_works_with_materials_without_topic():
+    profiles = [
+        Profile(user_id="empty"),
+        Profile(user_id="task", task_text="Как открыть расчётный счёт"),
+        Profile(user_id="stage", stage="launch", depth_by_topic={"default": "tool"}),
+    ]
+    for profile in profiles:
+        result = recommend(profile, SAMPLE_CATALOG, k=5)
+        assert len(result) == 5
+
+
+def test_no_topic_is_not_a_repeat():
+    # Три материала без темы чуть популярнее материалов с темой:
+    # штраф к ним не применяется, поэтому они все попадают в выдачу.
+    catalog = [make_material(material_id=f"n{i}", topic=None, popularity=1.0) for i in range(3)]
+    catalog += [make_material(material_id=f"a{i}", topic="a", popularity=0.95) for i in range(3)]
+    profile = Profile(user_id="u", stage="launch")
+
+    result = recommend(profile, catalog, k=4)
+    ids = [item.material_id for item in result]
+    assert ids[:3] == ["n0", "n1", "n2"]
+    assert len(ids) == 4
+
+
+def test_next_step_for_material_without_topic():
+    catalog = tag_catalog(SAMPLE_CATALOG, CONFIG)
+    by_id = {m.material_id: m for m in catalog}
+    assert next_step(by_id["m21"], catalog, Profile(user_id="u")) == (
+        "Дальше: другие материалы по вашей задаче"
+    )
+
+
+def test_material_without_description_is_found_by_title():
+    profile = Profile(user_id="u", task_text="Чек-лист проверки контрагента")
+    result = recommend(profile, SAMPLE_CATALOG, k=1)
+    assert result[0].material_id == "m22"
+
+
+def test_query_topic_returns_topic_of_most_similar_material():
+    profile = Profile(user_id="u", task_text="Калькулятор налога на УСН")
+    assert query_topic(profile, SAMPLE_CATALOG) == "taxes"
+
+
+def test_query_topic_skips_materials_without_topic():
+    # Самый похожий материал без темы — берём тему следующего по сходству.
+    catalog = [
+        make_material(material_id="none", title="Расчётный счёт", description=None, topic=None),
+        make_material(material_id="bank", title="Открыть счёт в банке", topic="banking"),
+        make_material(material_id="hr", title="Найм сотрудников", topic="hr"),
+    ]
+    profile = Profile(user_id="u", task_text="Расчётный счёт")
+    assert query_topic(profile, catalog) == "banking"
+
+
+def test_query_topic_none_for_empty_task():
+    assert query_topic(Profile(user_id="u"), SAMPLE_CATALOG) is None
+    assert query_topic(Profile(user_id="u", task_text=""), SAMPLE_CATALOG) is None
+
+
+def test_query_topic_none_when_nothing_is_similar():
+    catalog = [make_material(material_id="a", title="ааа", description="ббб", topic="t")]
+    assert query_topic(Profile(user_id="u", task_text="zzz qqq"), catalog) is None

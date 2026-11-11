@@ -22,6 +22,7 @@ NEXT_DEPTH = {"quick": "tool", "tool": "systematic"}
 
 COLD_START_TEXT = "Хорошее начало: короткий бесплатный материал"
 FALLBACK_TEXT = "Материал по вашей теме"
+NO_TOPIC_NEXT_STEP = "Дальше: другие материалы по вашей задаче"
 
 
 def is_cold_start(profile: Profile) -> bool:
@@ -74,6 +75,10 @@ def explain(components: dict, material: Material, profile: Profile) -> str:
 
 def next_step(material: Material, catalog: list[Material], profile: Profile) -> str:
     """Подсказать материал следующего уровня глубины в той же теме."""
+    # Без темы не из чего строить цепочку уровней.
+    if not material.topic:
+        return NO_TOPIC_NEXT_STEP
+
     next_depth = NEXT_DEPTH.get(material.depth)
     seen = set(profile.history)
 

@@ -42,6 +42,31 @@ def _print_field_summary(name: str, values: list, known_values: list[str]) -> No
     print(f"  доля None: {share:.1f}%")
 
 
+def _print_topic_summary(catalog: list) -> None:
+    """Число разных тем и доля материалов без темы — всего и по каждому формату.
+
+    Печатаем только цифры, без названий тем и материалов.
+    """
+    topics = {m.topic for m in catalog if m.topic}
+    print(f"topic: разных тем: {len(topics)}")
+
+    by_format: dict[str, list] = {}
+    for material in catalog:
+        by_format.setdefault(material.format, []).append(material)
+
+    print("topic по форматам:")
+    for fmt in sorted(by_format):
+        materials = by_format[fmt]
+        format_topics = {m.topic for m in materials if m.topic}
+        without_topic = sum(1 for m in materials if not m.topic)
+        share = 100 * without_topic / len(materials)
+        name = fmt if fmt else "(без формата)"
+        print(
+            f"  {name}: материалов {len(materials)}, разных тем {len(format_topics)}, "
+            f"без темы {share:.1f}%"
+        )
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("Использование: python -m app.check_tags путь_к_catalog.csv")
@@ -53,6 +78,7 @@ def main(argv: list[str]) -> int:
     print(f"Всего материалов: {len(tagged)}")
     _print_field_summary("depth", [m.depth for m in tagged], DEPTH_VALUES)
     _print_field_summary("stage", [m.stage for m in tagged], STAGE_VALUES)
+    _print_topic_summary(tagged)
     return 0
 
 

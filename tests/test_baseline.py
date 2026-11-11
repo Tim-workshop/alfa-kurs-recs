@@ -65,3 +65,19 @@ def test_missing_popularity_ties_and_inputs_are_preserved(baseline):
     assert ids(baseline(profile, catalog)) == ["high", "none", "zero"]
     assert [item.model_dump() for item in catalog] == before
     assert profile.history == []
+
+
+@pytest.mark.parametrize("task_text", [None, "taxes", "Как открыть расчётный счёт"])
+def test_topic_baseline_on_sample_with_materials_without_topic(task_text):
+    from pathlib import Path
+
+    from app.catalog import load_catalog
+
+    path = Path(__file__).resolve().parent.parent / "data" / "sample" / "catalog.csv"
+    catalog = load_catalog(path)
+    assert {m.material_id for m in catalog if m.topic is None} >= {"m21", "m22"}
+
+    k = 5
+    result = topic_baseline(Profile(user_id="u", task_text=task_text), catalog, k=k)
+    assert len(result) == k
+    assert len({item.material_id for item in result}) == k

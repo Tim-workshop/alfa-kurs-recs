@@ -42,7 +42,10 @@ def get_config() -> dict:
 
 
 def _material_text(material: Material) -> str:
-    return f"{material.title} {material.description}"
+    """Текст для TF-IDF: название и описание; без описания — только название."""
+    if material.description:
+        return f"{material.title} {material.description}"
+    return material.title
 
 
 def _get_text_index(catalog: list[Material]):
@@ -87,6 +90,33 @@ def task_relevance(
     for material_id, similarity in raw.items():
         result[material_id] = similarity / max_similarity
     return result
+
+
+def query_topic(profile: Profile, catalog: list[Material]) -> Optional[str]:
+    """Тема материала, самого похожего на task_text (среди материалов с темой).
+
+    Используется тот же TF-IDF, что и в recommend. Если задачи нет,
+    материалов с темой нет или сходство нулевое — None.
+    """
+    if not profile.task_text:
+        return None
+    with_topic = [material for material in catalog if material.topic]
+    if not with_topic:
+        return None
+
+    vectorizer, matrix, row_by_id = _get_text_index(catalog)
+    task_vector = vectorizer.transform([profile.task_text])
+    similarities = cosine_similarity(task_vector, matrix)[0]
+
+    best_topic = None
+    best_similarity = 0.0
+    for material in with_topic:
+        similarity = float(similarities[row_by_id[material.material_id]])
+        # Строго больше: при равенстве остаётся тот, что раньше в каталоге.
+        if similarity > best_similarity:
+            best_topic = material.topic
+            best_similarity = similarity
+    return best_topic
 
 
 def _profile_depth(profile: Profile, material: Material, cold_start: bool) -> Optional[str]:
@@ -168,7 +198,10 @@ def _score(values: dict[str, Optional[float]], weights: dict[str, float]):
 
 
 def _select_with_topic_penalty(scored: list, k: int, penalty: float) -> list:
-    """Набрать k материалов по очереди: score − penalty × (уже выбрано этой темы)."""
+    """Набрать k материалов по очереди: score − penalty × (уже выбрано этой темы).
+
+    Материалы без темы штраф не получают и в счётчик тем не попадают.
+    """
     remaining = list(scored)
     chosen = []
     topic_counts: dict[str, int] = {}
@@ -177,7 +210,8 @@ def _select_with_topic_penalty(scored: list, k: int, penalty: float) -> list:
         best_value = None
         for index, item in enumerate(remaining):
             material = item[0]
-            value = item[1] - penalty * topic_counts.get(material.topic, 0)
+            repeats = topic_counts.get(material.topic, 0) if material.topic else 0
+            value = item[1] - penalty * repeats
             # Строго больше: при равенстве остаётся тот, что раньше в каталоге.
             if best_value is None or value > best_value:
                 best_index = index
@@ -185,7 +219,8 @@ def _select_with_topic_penalty(scored: list, k: int, penalty: float) -> list:
         item = remaining.pop(best_index)
         chosen.append(item)
         topic = item[0].topic
-        topic_counts[topic] = topic_counts.get(topic, 0) + 1
+        if topic:
+            topic_counts[topic] = topic_counts.get(topic, 0) + 1
     return chosen
 
 

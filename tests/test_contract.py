@@ -43,7 +43,7 @@ def test_recommend_contract(profile, catalog):
 
 def test_load_catalog_reads_sample():
     catalog = load_catalog(CATALOG_PATH)
-    assert len(catalog) == 20
+    assert len(catalog) == 22
 
 
 def test_load_profiles_reads_file():

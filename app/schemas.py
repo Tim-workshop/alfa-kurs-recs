@@ -16,11 +16,12 @@ class Material(BaseModel):
 
     material_id: str
     title: str
-    description: str
-    topic: str
+    # topic, description и url в реальном каталоге бывают пустыми.
+    description: Optional[str] = None
+    topic: Optional[str] = None
     format: str
     is_paid: bool
-    url: str
+    url: Optional[str] = None
 
     duration_min: Optional[int] = None
     stage: Optional[str] = None
@@ -57,7 +58,7 @@ class Recommendation(BaseModel):
     title: str
     format: str
     is_paid: bool
-    url: str
+    url: Optional[str] = None
     score: float
     explanation: str
     next_step: str
