@@ -53,7 +53,7 @@ def topic_baseline(profile, catalog, k=5) -> list[Recommendation]:
     matches = []
     others = []
     for material in unseen:
-        if task_words & _words(material.topic):
+        if task_words & _words(material.topic or ""):
             matches.append(_recommendation(material, f"Совпадение с темой: {material.topic}."))
         else:
             others.append(
