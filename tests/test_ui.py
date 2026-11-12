@@ -1,3 +1,5 @@
+import shutil
+
 import pytest
 from streamlit.testing.v1 import AppTest
 
@@ -31,10 +33,10 @@ def test_build_profile_accepts_codes():
     assert profile.depth_by_topic == {"default": "systematic"}
 
 
-@pytest.mark.parametrize("path", ["../catalog.csv", "data/raw/catalog.csv"])
-def test_paths_outside_project_or_raw_are_rejected(path):
-    with pytest.raises(ValueError):
-        ui._project_path(path)
+def test_project_path_relative_from_root_absolute_as_is(tmp_path):
+    assert ui._project_path("data/raw/catalog.csv") == ui.PROJECT_ROOT / "data/raw/catalog.csv"
+    assert ui._project_path("../catalog.csv") == ui.PROJECT_ROOT.parent / "catalog.csv"
+    assert ui._project_path(tmp_path / "catalog.csv") == tmp_path / "catalog.csv"
 
 
 def run_ui():
@@ -101,15 +103,23 @@ def test_cards_use_result_text_and_hide_missing_fields(app, monkeypatch):
     assert len(app.get("link_button")) == 0
 
 
-@pytest.mark.parametrize("variable", ["DATA_DIR", "RANKING_CONFIG"])
-def test_ui_rejects_external_environment_paths_before_reading(app, monkeypatch, variable):
-    monkeypatch.setenv(variable, str(ui.PROJECT_ROOT.parent / "outside"))
-    def forbidden(*args):
-        pytest.fail("Чтение данных при недопустимом пути")
-    monkeypatch.setattr(ui, "_load_catalog", forbidden)
+def test_ui_reads_catalog_from_raw_folder_outside_project(app, monkeypatch, tmp_path):
+    # Копия sample-каталога во временной папке data/raw — реальные данные не читаем.
+    raw = tmp_path / "data" / "raw"
+    raw.mkdir(parents=True)
+    shutil.copy(ui.PROJECT_ROOT / "data/sample/catalog.csv", raw / "catalog.csv")
+    monkeypatch.setenv("DATA_DIR", str(raw))
     app.run()
     assert not app.exception
-    assert "внутри папки проекта" in app.error[0].value
+    assert not app.error
+    assert len(app.subheader) == 5
+
+
+def test_ui_missing_catalog_shows_error(app, monkeypatch, tmp_path):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "missing"))
+    app.run()
+    assert not app.exception
+    assert "Не удалось загрузить данные" in app.error[0].value
 
 
 def test_cached_catalog_is_tagged(monkeypatch):

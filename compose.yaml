@@ -4,4 +4,9 @@ services:
     ports:
       - "8501:8501"
     environment:
-      DATA_DIR: data/sample
+      # По умолчанию — демо на data/sample; реальный каталог: DATA_DIR=data/raw.
+      DATA_DIR: ${DATA_DIR:-data/sample}
+      RANKING_CONFIG: ${RANKING_CONFIG:-config/ranking.json}
+    volumes:
+      # Реальный каталог монтируется с диска и не попадает в образ.
+      - ./data/raw:/app/data/raw

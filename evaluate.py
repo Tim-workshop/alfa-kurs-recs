@@ -71,7 +71,7 @@ def evaluate(profiles, catalog, relevance, splits=None, k=5, rankers=None):
     if missing_materials:
         raise ValueError(
             f"В каталоге отсутствуют {len(missing_materials)} материалов из разметки. "
-            "Передайте соответствующий каталог через --catalog; data/raw запрещён."
+            "Передайте соответствующий каталог через --catalog."
         )
     judgments = {}
     for row in relevance.itertuples(index=False):
@@ -108,11 +108,30 @@ def evaluate(profiles, catalog, relevance, splits=None, k=5, rankers=None):
             "unlabeled_profiles": skipped, "summary": summary, "per_profile": rows}
 
 
+TABLE_COLUMNS = ("split", "method", "n_profiles", *METRICS)
+
+
+def format_table(summary):
+    """Компактная текстовая таблица summary; метрики — 3 знака, пустые — «—»."""
+    lines = [list(TABLE_COLUMNS)]
+    for row in summary:
+        cells = []
+        for column in TABLE_COLUMNS:
+            value = row[column]
+            if column in METRICS:
+                value = "—" if value is None else f"{value:.3f}"
+            cells.append(str(value))
+        lines.append(cells)
+    widths = [max(len(line[i]) for line in lines) for i in range(len(TABLE_COLUMNS))]
+    return "\n".join(
+        "  ".join(cell.ljust(width) for cell, width in zip(line, widths)).rstrip()
+        for line in lines
+    )
+
+
 def input_path(value):
-    path = Path(value).resolve()
-    if path.is_relative_to((ROOT / "data/raw").resolve()):
-        raise ValueError("Использование data/raw запрещено")
-    return path
+    """Путь к файлу как есть: каталог принимается из любого места."""
+    return Path(value).resolve()
 
 
 def main(argv=None):
@@ -122,9 +141,10 @@ def main(argv=None):
     parser.add_argument("--relevance", default=str(ROOT / "data/profiles/relevance.csv"))
     parser.add_argument("--k", type=int, default=5)
     parser.add_argument("--output", type=Path, help="Сохранить JSON-отчёт")
+    parser.add_argument("--table", action="store_true",
+                        help="Печатать компактную таблицу summary вместо JSON")
     args = parser.parse_args(argv)
     try:
-        # Проверяем все входные пути до чтения файлов.
         catalog_path, profiles_path, relevance_path = map(
             input_path, (args.catalog, args.profiles, args.relevance)
         )
@@ -140,7 +160,7 @@ def main(argv=None):
             output = input_path(args.output)
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_text(rendered + "\n", encoding="utf-8")
-        print(rendered)
+        print(format_table(report["summary"]) if args.table else rendered)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
