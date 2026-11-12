@@ -744,3 +744,113 @@ def test_material_without_topic_gives_no_stage(topic_stage_config):
 def test_explicit_stage_is_not_replaced_by_topic(topic_stage_config):
     material = make_material(topic="Маркетинг", stage="idea")
     assert tag_catalog([material], topic_stage_config)[0].stage == "idea"
+
+
+# --- «Нет совпадения»: режим по смысловым словам (match_stopwords) ---
+
+# Свой список служебных слов: рабочий в config/ranking.json правит команда.
+TEST_MATCH_STOPWORDS = ["как", "выбрать", "что", "и", "для", "мне"]
+
+
+def _set_match_config(tmp_path, monkeypatch, stopwords, min_raw, min_topic):
+    """Временный конфиг со своими служебными словами и порогами."""
+    import json
+
+    from app.ranking import DEFAULT_CONFIG_PATH
+
+    config = json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+    config["match_stopwords"] = stopwords
+    config["no_match"] = {"min_raw_relevance": min_raw, "min_topic_relevance": min_topic}
+    # Конфиг кэшируется по пути, поэтому у каждого варианта свой файл.
+    path = tmp_path / f"ranking_match_{len(stopwords)}_{min_raw}_{min_topic}.json"
+    path.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("RANKING_CONFIG", str(path))
+
+
+def test_match_text_drops_whole_stopwords_ignoring_case():
+    from app.ranking import match_text
+
+    config = {"match_stopwords": TEST_MATCH_STOPWORDS}
+    assert match_text("Как выбрать налоговый режим", config) == "налоговый режим"
+    assert match_text("КАК выбрать: налоговый режим!", config) == ": налоговый режим!"
+    # Целые слова: «как» и «что» не вырезаются из «какой» и «чтобы».
+    assert match_text("какой режим, чтобы платить", config) == "какой режим, чтобы платить"
+    # Слово с дефисом — одно слово, «что-то» не удаляется.
+    assert match_text("что-то для ИП", config) == "что-то ИП"
+    # Только служебные слова — исходный текст.
+    assert match_text("Как и что?", config) == "Как и что?"
+    assert match_text(None, config) is None
+    assert match_text("налоги", {}) == "налоги"
+
+
+def test_how_to_choose_prefix_does_not_change_mode(tmp_path, monkeypatch):
+    full = Profile(user_id="u", task_text="Как выбрать налоговый режим")
+    short = Profile(user_id="u", task_text="налоговый режим")
+
+    # Без служебных слов сходство с префиксом другое.
+    _set_match_config(tmp_path, monkeypatch, [], 0.1, 0.05)
+    full_similarity = match_mode(full, SAMPLE_CATALOG)[0]
+    short_similarity = match_mode(short, SAMPLE_CATALOG)[0]
+    assert full_similarity != short_similarity
+
+    # Порог между двумя значениями: без очистки режимы бы разошлись.
+    threshold = (full_similarity + short_similarity) / 2
+    _set_match_config(tmp_path, monkeypatch, [], threshold, 0.0)
+    assert match_mode(full, SAMPLE_CATALOG)[1] != match_mode(short, SAMPLE_CATALOG)[1]
+
+    # Со служебными словами «как выбрать» на режим не влияет.
+    _set_match_config(tmp_path, monkeypatch, TEST_MATCH_STOPWORDS, threshold, 0.0)
+    assert match_mode(full, SAMPLE_CATALOG) == match_mode(short, SAMPLE_CATALOG)
+    assert match_mode(full, SAMPLE_CATALOG)[0] == pytest.approx(short_similarity)
+
+
+def test_only_stopwords_query_does_not_fail(tmp_path, monkeypatch):
+    _set_match_config(tmp_path, monkeypatch, TEST_MATCH_STOPWORDS, 0.1, 0.05)
+    profile = Profile(user_id="u", task_text="Как и что мне?")
+    max_similarity, mode = match_mode(profile, SAMPLE_CATALOG)
+
+    # Смысловых слов нет — сходство по исходному тексту.
+    _set_match_config(tmp_path, monkeypatch, [], 0.1, 0.05)
+    assert match_mode(profile, SAMPLE_CATALOG) == (max_similarity, mode)
+
+    _set_match_config(tmp_path, monkeypatch, TEST_MATCH_STOPWORDS, 0.1, 0.05)
+    assert len(recommend(profile, SAMPLE_CATALOG, k=5)) == 5
+
+
+def test_stopwords_do_not_change_ranking(tmp_path, monkeypatch):
+    from app.ranking import task_relevance
+
+    profile = Profile(user_id="u", task_text="Как выбрать налоговый режим для ИП")
+
+    # Низкие пороги: в обоих случаях обычный режим, сравниваем само ранжирование.
+    _set_match_config(tmp_path, monkeypatch, [], 0.01, 0.0)
+    assert match_mode(profile, SAMPLE_CATALOG)[1] == MODE_NORMAL
+    without_stopwords = recommend(profile, SAMPLE_CATALOG, k=5)
+    relevance_before = task_relevance(profile, SAMPLE_CATALOG, SAMPLE_CATALOG)
+
+    _set_match_config(tmp_path, monkeypatch, TEST_MATCH_STOPWORDS, 0.01, 0.0)
+    assert match_mode(profile, SAMPLE_CATALOG)[1] == MODE_NORMAL
+    with_stopwords = recommend(profile, SAMPLE_CATALOG, k=5)
+
+    assert with_stopwords == without_stopwords
+    assert task_relevance(profile, SAMPLE_CATALOG, SAMPLE_CATALOG) == relevance_before
+
+
+def test_check_query_prints_cleaned_similarity(capsys, tmp_path, monkeypatch):
+    from app.check_query import main
+
+    _set_match_config(tmp_path, monkeypatch, TEST_MATCH_STOPWORDS, 0.1, 0.05)
+    expected = match_mode(Profile(user_id="u", task_text="налоговый режим"), SAMPLE_CATALOG)[0]
+
+    path = Path(__file__).resolve().parent.parent / "data" / "sample" / "catalog.csv"
+    assert main([str(path), "Как выбрать налоговый режим"]) == 0
+    line = capsys.readouterr().out.strip()
+    assert line.startswith(f"Как выбрать налоговый режим\t{expected:.3f}\t")
+
+
+def test_match_stopwords_in_config():
+    from app.ranking import get_config
+
+    stopwords = get_config()["match_stopwords"]
+    assert "как" in stopwords and "выбрать" in stopwords
+    assert all(word == word.lower() for word in stopwords)
