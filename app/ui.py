@@ -44,7 +44,11 @@ def build_profile(user_id, task_text, stage, depth, history) -> Profile:
 
 
 def _project_path(path) -> Path:
-    """Относительный путь считать от корня проекта."""
+    """Относительный путь считать от корня проекта, абсолютный — как есть.
+
+    Ограничений на расположение нет: каталог может лежать где угодно,
+    в том числе в data/raw (при запуске в Docker туда монтируется том).
+    """
     path = Path(path)
     if not path.is_absolute():
         path = PROJECT_ROOT / path
