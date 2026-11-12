@@ -109,10 +109,21 @@ def _guess_stage(material: Material, config: dict):
     return best_stage
 
 
+def _stage_by_topic(material: Material, config: dict):
+    """Стадия по теме из topic_to_stage. "any" или тема не из словаря — None."""
+    if material.topic is None:
+        return None
+    stage = config.get("topic_to_stage", {}).get(material.topic)
+    if stage in STAGE_ORDER:
+        return stage
+    return None
+
+
 def tag_catalog(catalog: list[Material], config: dict) -> list[Material]:
     """Заполнить пустые depth и stage по правилам из config.
 
-    Уже заполненные поля не трогаем. Исходный список не меняется —
+    Стадия ищется по ключевым словам; если их нет — берётся по теме
+    из topic_to_stage (запасное правило). Уже заполненные поля не трогаем. Исходный список не меняется —
     возвращаем новый список с копиями материалов.
     """
     tagged = []
@@ -121,7 +132,10 @@ def tag_catalog(catalog: list[Material], config: dict) -> list[Material]:
         if material.depth is None:
             updates["depth"] = _guess_depth(material, config)
         if material.stage is None:
-            updates["stage"] = _guess_stage(material, config)
+            stage = _guess_stage(material, config)
+            if stage is None:
+                stage = _stage_by_topic(material, config)
+            updates["stage"] = stage
         tagged.append(material.model_copy(update=updates))
     return tagged
 
