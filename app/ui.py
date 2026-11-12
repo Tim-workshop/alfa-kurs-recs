@@ -44,17 +44,11 @@ def build_profile(user_id, task_text, stage, depth, history) -> Profile:
 
 
 def _project_path(path) -> Path:
-    """Отклонить выход из проекта и data/raw, в том числе через симлинки."""
+    """Относительный путь считать от корня проекта."""
     path = Path(path)
     if not path.is_absolute():
         path = PROJECT_ROOT / path
-    resolved = path.resolve()
-    if not resolved.is_relative_to(PROJECT_ROOT):
-        raise ValueError("Путь должен находиться внутри папки проекта")
-    raw = PROJECT_ROOT / "data" / "raw"
-    if resolved.is_relative_to(raw) or path.absolute().is_relative_to(raw):
-        raise ValueError("Использование data/raw запрещено")
-    return resolved
+    return path.resolve()
 
 
 @st.cache_data
