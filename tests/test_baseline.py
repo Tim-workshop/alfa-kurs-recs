@@ -32,13 +32,18 @@ def test_popularity_excludes_history_and_limits_results():
     assert result[0].url == catalog[2].url
 
 
-def test_topic_matches_whole_words_ignores_case_and_sorts_before_fallback():
+def test_topic_uses_query_topic_and_sorts_before_fallback(monkeypatch):
+    monkeypatch.setattr("app.baseline.query_topic", lambda profile, catalog: "taxes")
     catalog = [material("fallback", "sales", 1), material("low", "taxes", 0.2),
-               material("high", "Business TAXES", 0.8), material("seen", "taxes", 0.9),
+               material("high", "taxes", 0.8), material("seen", "taxes", 0.9),
                material("partial", "tax", 0.7)]
     profile = Profile(user_id="u", task_text="Help with Taxes!", history=["seen"])
     assert ids(topic_baseline(profile, catalog, k=4)) == ["high", "low", "fallback", "partial"]
     assert ids(topic_baseline(profile, catalog, k=1)) == ["high"]
+    result = topic_baseline(profile, catalog, k=4)
+    assert result[0].explanation == "Популярно в теме «taxes»"
+    assert result[2].explanation == "Популярно у предпринимателей"
+    assert all(item.next_step == "" for item in result)
 
 
 @pytest.mark.parametrize("task_text", [None, "", "unknown"])
@@ -81,3 +86,48 @@ def test_topic_baseline_on_sample_with_materials_without_topic(task_text):
     result = topic_baseline(Profile(user_id="u", task_text=task_text), catalog, k=k)
     assert len(result) == k
     assert len({item.material_id for item in result}) == k
+
+
+def test_sample_topic_prioritizes_all_unseen_matches_then_fills():
+    from pathlib import Path
+    from app.catalog import load_catalog
+    from app.ranking import query_topic
+
+    catalog = load_catalog(Path(__file__).resolve().parent.parent / "data/sample/catalog.csv")
+    profile = Profile(user_id="sample", task_text="Как выбрать систему налогообложения")
+    topic = query_topic(profile, catalog)
+    assert topic is not None
+    matches = sorted([m for m in catalog if m.topic == topic],
+                     key=lambda m: m.popularity or 0, reverse=True)
+    profile.history = [matches[0].material_id]
+    expected_matches = matches[1:]
+    for k in (1, len(expected_matches), 5):
+        result = topic_baseline(profile, catalog, k=k)
+        assert len(result) == k
+        assert matches[0].material_id not in ids(result)
+        assert ids(result)[:min(k, len(expected_matches))] == [
+            m.material_id for m in expected_matches[:k]
+        ]
+
+
+def test_empty_sample_task_returns_popular_unseen():
+    from pathlib import Path
+    from app.catalog import load_catalog
+
+    catalog = load_catalog(Path(__file__).resolve().parent.parent / "data/sample/catalog.csv")
+    profile = Profile(user_id="sample", history=[catalog[0].material_id])
+    expected = sorted([m for m in catalog if m.material_id not in profile.history],
+                      key=lambda m: m.popularity or 0, reverse=True)[:5]
+    result = topic_baseline(profile, catalog)
+    assert ids(result) == [m.material_id for m in expected]
+    assert all(r.explanation == "Популярно у предпринимателей" for r in result)
+
+
+def test_all_topics_and_urls_missing():
+    catalog = [material("no-topic-1", None, None), material("no-topic-2", None, 0.7)]
+    for item in catalog:
+        item.url = None
+        item.description = None
+    result = topic_baseline(Profile(user_id="u", task_text="Налоги"), catalog)
+    assert ids(result) == ["no-topic-2", "no-topic-1"]
+    assert all(r.url is None and r.next_step == "" for r in result)
