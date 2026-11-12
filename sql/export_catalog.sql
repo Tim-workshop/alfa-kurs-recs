@@ -16,7 +16,8 @@ WITH topic_of AS (           -- основная тема каждого мат�
 ),
 lesson_course AS (           -- курс, к которому относится урок
     SELECT DISTINCT ON (clb."LessonId")
-           clb."LessonId" AS lesson_id, c."Id" AS course_id, c."Url"::text AS course_url
+           clb."LessonId" AS lesson_id, c."Id" AS course_id, c."Url"::text AS course_url,
+           (COALESCE(c."Cost", 0) > 0 AND NOT clb."IsTrial") AS is_paid
     FROM "CourseLessonBindings" clb
     JOIN "Courses" c ON c."Id" = clb."CourseId"
     WHERE NOT clb."IsDeleted" AND NOT c."IsDeleted"
@@ -66,7 +67,7 @@ WHERE NOT x."IsDeleted"
 
 UNION ALL
 SELECT 'Lessons-' || l."Id"::text, l."Title"::text, l."Description"::text,
-       COALESCE(tp.topic, tc.topic), 'Lessons', false,
+       COALESCE(tp.topic, tc.topic), 'Lessons', COALESCE(lc.is_paid, false),
        'https://kurs.alfabank.ru/courses/' || lc.course_url || '/',
        CAST(NULLIF(REGEXP_REPLACE(l."Duration"::text, '[^0-9]', '', 'g'), '') AS INTEGER),
        (SELECT count(*) FROM "CourseUserLessonBindings" culb WHERE culb."LessonId" = l."Id")
