@@ -11,11 +11,14 @@ task_relevance, stage_match, depth_match, popularity. Компонента, дл
   посмотрел бесплатные материалы этой темы или хочет системного обучения;
 - если на задачу нет похожих материалов (сходство ниже min_raw_relevance),
   показываем популярное по близкой теме; если сходство ниже даже
-  min_topic_relevance — популярное по всему каталогу.
+  min_topic_relevance — популярное по всему каталогу. Для выбора режима
+  сходство считаем по тексту задачи без служебных слов (match_stopwords),
+  а ранжирование — по полному тексту.
 """
 
 import json
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
@@ -399,17 +402,50 @@ def _mode_for_similarity(max_similarity: Optional[float], config: dict) -> str:
     return MODE_POPULAR
 
 
+# Слово: буквы и цифры, допускаем дефис внутри («что-то», «бизнес-план»).
+_WORD_PATTERN = re.compile(r"\w+(?:-\w+)*")
+
+
+def match_text(task_text: Optional[str], config: dict) -> Optional[str]:
+    """Текст задачи без служебных слов (match_stopwords) — для выбора режима.
+
+    Слова сравниваются целиком, без учёта регистра; знаки препинания
+    остаются в тексте. Если смысловых слов не осталось — исходный текст.
+    """
+    if not task_text:
+        return task_text
+    stopwords = {word.lower() for word in config.get("match_stopwords", [])}
+
+    def drop_stopword(match: re.Match) -> str:
+        return "" if match.group().lower() in stopwords else match.group()
+
+    cleaned = _WORD_PATTERN.sub(drop_stopword, task_text)
+    if not _WORD_PATTERN.search(cleaned):
+        return task_text
+    # Убираем лишние пробелы, оставшиеся на месте удалённых слов.
+    return " ".join(cleaned.split())
+
+
 def _max_similarity(
-    profile: Profile, catalog: list[Material], candidates: list[Material]
+    profile: Profile, catalog: list[Material], candidates: list[Material], config: dict
 ) -> Optional[float]:
-    """Максимальное сырое сходство задачи с кандидатами; None — сравнивать не с чем."""
+    """Максимальное сырое сходство задачи с кандидатами; None — сравнивать не с чем.
+
+    Сходство считаем по тексту задачи без служебных слов (match_text).
+    """
     if not profile.task_text or not candidates:
         return None
-    return max(_raw_similarities(profile, catalog, candidates).values())
+    match_profile = profile.model_copy(
+        update={"task_text": match_text(profile.task_text, config)}
+    )
+    return max(_raw_similarities(match_profile, catalog, candidates).values())
 
 
 def match_mode(profile: Profile, catalog: list[Material]) -> tuple[Optional[float], str]:
-    """Максимальное сырое сходство и режим выдачи — так же, как считает recommend."""
+    """Максимальное сырое сходство и режим выдачи — так же, как считает recommend.
+
+    Сходство — то, по которому выбирается режим: по тексту без служебных слов.
+    """
     config = get_config()
     min_free_viewed = config.get("paid_offer", {}).get("min_free_viewed_in_topic", 0)
     catalog = tag_catalog(catalog, config)
@@ -417,7 +453,7 @@ def match_mode(profile: Profile, catalog: list[Material]) -> tuple[Optional[floa
     candidates = _select_candidates(
         profile, catalog, is_cold_start(profile), text_depth, min_free_viewed
     )
-    max_similarity = _max_similarity(profile, catalog, candidates)
+    max_similarity = _max_similarity(profile, catalog, candidates, config)
     return max_similarity, _mode_for_similarity(max_similarity, config)
 
 
@@ -436,7 +472,7 @@ def recommend(profile: Profile, catalog: list[Material], k: int = 5) -> list[Rec
     text_depth = depth_from_text(profile.task_text, config)
     candidates = _select_candidates(profile, catalog, cold_start, text_depth, min_free_viewed)
 
-    mode = _mode_for_similarity(_max_similarity(profile, catalog, candidates), config)
+    mode = _mode_for_similarity(_max_similarity(profile, catalog, candidates, config), config)
     if mode == MODE_CLOSE_TOPIC:
         return _no_match_recommendations(profile, catalog, candidates, k, use_topic=True)
     if mode == MODE_POPULAR:
