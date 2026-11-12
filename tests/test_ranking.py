@@ -695,3 +695,52 @@ def test_check_query_without_queries_prints_usage(capsys):
 
     assert main(["catalog.csv"]) == 1
     assert "Использование" in capsys.readouterr().out
+
+
+# --- Стадия по теме (topic_to_stage) как запасное правило ---
+
+
+@pytest.fixture
+def topic_stage_config(tmp_path, monkeypatch):
+    """Тестовый topic_to_stage; рабочий словарь в config/ranking.json заполняет команда."""
+    import json
+
+    from app.ranking import DEFAULT_CONFIG_PATH, get_config
+
+    config = json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+    config["topic_to_stage"] = {
+        "Налоги": "launch",
+        "Маркетинг": "growth",
+        "Разное": "any",
+    }
+    path = tmp_path / "ranking_topic_to_stage.json"
+    path.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("RANKING_CONFIG", str(path))
+    return get_config()
+
+
+def test_keyword_stage_wins_over_topic(topic_stage_config):
+    material = make_material(title="Как масштабировать бизнес", topic="Налоги")
+    assert tag_catalog([material], topic_stage_config)[0].stage == "scale"
+
+
+def test_stage_from_topic_without_keywords(topic_stage_config):
+    material = make_material(topic="Маркетинг")
+    assert tag_catalog([material], topic_stage_config)[0].stage == "growth"
+
+
+def test_any_or_unknown_topic_gives_no_stage(topic_stage_config):
+    any_topic = make_material(topic="Разное")
+    unknown_topic = make_material(topic="Неизвестная тема")
+    tagged = tag_catalog([any_topic, unknown_topic], topic_stage_config)
+    assert [item.stage for item in tagged] == [None, None]
+
+
+def test_material_without_topic_gives_no_stage(topic_stage_config):
+    material = make_material(topic=None)
+    assert tag_catalog([material], topic_stage_config)[0].stage is None
+
+
+def test_explicit_stage_is_not_replaced_by_topic(topic_stage_config):
+    material = make_material(topic="Маркетинг", stage="idea")
+    assert tag_catalog([material], topic_stage_config)[0].stage == "idea"
