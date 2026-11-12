@@ -1,12 +1,7 @@
 """Простые рекомендации по теме и популярности."""
 
-import re
-
+from app.ranking import query_topic
 from app.schemas import Material, Profile, Recommendation
-
-
-def _words(text: str) -> set[str]:
-    return set(re.findall(r"[^\W_]+", text.casefold()))
 
 
 def _popularity(material: Material) -> float:
@@ -22,7 +17,7 @@ def _recommendation(material: Material, explanation: str) -> Recommendation:
         url=material.url,
         score=_popularity(material),
         explanation=explanation,
-        next_step="Откройте материал и изучите его.",
+        next_step="",
     )
 
 
@@ -34,16 +29,16 @@ def popularity_baseline(profile, catalog, k=5) -> list[Recommendation]:
     unseen = [material for material in catalog if material.material_id not in history]
     ranked = sorted(unseen, key=_popularity, reverse=True)
     return [
-        _recommendation(material, "Популярный материал, который вы ещё не смотрели.")
+        _recommendation(material, "Популярно у предпринимателей")
         for material in ranked[:k]
     ]
 
 
 def topic_baseline(profile, catalog, k=5) -> list[Recommendation]:
-    """Сначала предложить совпадения по словам темы, затем добрать популярными."""
+    """Популярное в теме query_topic с добором из всего каталога."""
     if k <= 0:
         return []
-    task_words = _words(profile.task_text or "")
+    topic = query_topic(profile, catalog)
     history = set(profile.history)
     unseen = sorted(
         (material for material in catalog if material.material_id not in history),
@@ -53,10 +48,10 @@ def topic_baseline(profile, catalog, k=5) -> list[Recommendation]:
     matches = []
     others = []
     for material in unseen:
-        if task_words & _words(material.topic or ""):
-            matches.append(_recommendation(material, f"Совпадение с темой: {material.topic}."))
+        if topic is not None and material.topic == topic:
+            matches.append(_recommendation(material, f"Популярно в теме «{topic}»"))
         else:
             others.append(
-                _recommendation(material, "Популярный материал, который вы ещё не смотрели.")
+                _recommendation(material, "Популярно у предпринимателей")
             )
     return (matches + others)[:k]
