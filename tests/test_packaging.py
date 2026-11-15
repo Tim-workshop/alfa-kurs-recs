@@ -43,6 +43,6 @@ def test_compose_and_env_example_default_to_sample():
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
     assert "DATA_DIR: ${DATA_DIR:-data/sample}" in compose
     assert "./data/raw:/app/data/raw" in compose
-    settings = [line for line in (ROOT / "env.example").read_text(encoding="utf-8").splitlines()
+    settings = [line for line in (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
                 if line and not line.startswith("#")]
     assert settings == ["DATA_DIR=data/sample", "RANKING_CONFIG=config/ranking.json"]
